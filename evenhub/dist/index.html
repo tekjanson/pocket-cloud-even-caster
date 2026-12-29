@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Pocket Cloud — Polly G2</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="pc-eh-shell">
+    <header class="pc-eh-header">
+      <div class="pc-eh-title">
+        <span class="pc-eh-badge">G2</span>
+        <div>
+          <h1>Pocket Cloud</h1>
+          <p id="conn-subtitle" class="pc-eh-sub">Polly Call · KG Co-Pilot</p>
+        </div>
+      </div>
+      <div class="pc-eh-pills">
+        <span id="g2-pill" class="pc-pill">G2: Initializing</span>
+        <span id="stream-pill" class="pc-pill">Not Paired</span>
+      </div>
+    </header>
+
+    <section id="pair-card" class="pc-card">
+      <h2>Connect to Your Cluster</h2>
+      <p class="pc-muted">Sign in once with your Pocket Cloud remote URL, passphrase, and 6-digit TOTP code. Your scoped glasses token stays on this device.</p>
+      <form id="pair-form" class="pc-form" novalidate>
+        <label for="cluster-url">Cluster HTTPS URL</label>
+        <input
+          id="cluster-url"
+          type="text"
+          inputmode="url"
+          autocapitalize="none"
+          autocorrect="off"
+          placeholder="https://your-handle.pocket-cloud.dev"
+          autocomplete="url"
+        />
+        <label for="remote-passphrase">Remote Passphrase</label>
+        <input
+          id="remote-passphrase"
+          type="password"
+          placeholder="Minimum 16 characters"
+          autocomplete="current-password"
+        />
+        <label for="remote-totp">Authenticator Code (6 digits)</label>
+        <input
+          id="remote-totp"
+          type="text"
+          inputmode="numeric"
+          maxlength="12"
+          placeholder="123456"
+          autocomplete="one-time-code"
+        />
+        <button id="pair-submit" type="button" class="pc-btn pc-btn-accent">Connect &amp; Save</button>
+        <p id="pair-error" class="pc-error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="hud-card" class="pc-card pc-hidden">
+      <div id="workflow-pills" class="pc-inline-controls" role="group" aria-label="G2 Workflows"></div>
+
+      <div class="pc-row-between">
+        <div class="pc-inline-controls">
+          <span id="call-state-pill" class="pc-pill ok">LIVE</span>
+          <button id="pause-toggle-btn" type="button" class="pc-btn pc-btn-ghost">Pause</button>
+          <button id="camera-toggle-btn" type="button" class="pc-btn pc-btn-accent">Phone Cam</button>
+          <button id="streams-toggle-btn" type="button" class="pc-btn pc-btn-ghost">Live Cams</button>
+          <button id="audio-toggle-btn" type="button" class="pc-btn pc-btn-ghost" aria-pressed="false">Audio: OFF</button>
+        </div>
+        <div class="pc-inline-controls">
+          <button id="mic-toggle-btn" type="button" class="pc-btn pc-btn-ghost">Mic: G2</button>
+          <button id="screen-toggle-btn" type="button" class="pc-btn pc-btn-ghost">Screen Off</button>
+          <label class="pc-sr-only" for="idle-timeout-select">Idle HUD Fade</label>
+          <select id="idle-timeout-select" class="pc-select-compact" aria-label="Idle HUD Fade Timeout">
+            <option value="0">Fade: Off</option>
+            <option value="10">Fade: 10s</option>
+            <option value="20">Fade: 20s</option>
+            <option value="30">Fade: 30s</option>
+            <option value="60">Fade: 60s</option>
+            <option value="120">Fade: 2m</option>
+          </select>
+          <button id="settings-btn" type="button" class="pc-btn pc-btn-ghost">Settings</button>
+        </div>
+      </div>
+
+      <div id="live-stream-banner" class="pc-stream-banner pc-hidden" role="status">
+        <span id="live-stream-banner-text">LIVE Camera</span>
+        <div class="pc-stream-banner-actions">
+          <button id="live-stream-fullscreen-btn" type="button" class="pc-btn pc-btn-accent">Full Screen</button>
+          <button id="live-stream-exit-btn" type="button" class="pc-btn pc-btn-danger">Exit Camera</button>
+        </div>
+      </div>
+
+      <div id="wg-box" class="pc-waveguide">
+        <img id="wg-pause-dot" class="pc-wg-pause-dot pc-hidden" alt="Polly paused" />
+        <div class="pc-wg-head">
+          <span id="wg-header">Polly · Call</span>
+          <span id="wg-page"></span>
+        </div>
+        <div class="pc-wg-stage">
+          <img id="wg-visual" class="pc-wg-visual pc-hidden" alt="" />
+          <div id="wg-body" class="pc-wg-body"></div>
+        </div>
+        <div id="wg-footer" class="pc-wg-foot"></div>
+      </div>
+
+      <div id="camera-box" class="pc-camera-box pc-hidden">
+        <video id="camera-video" class="pc-camera-video pc-hidden" autoplay playsinline muted></video>
+        <canvas id="camera-canvas" class="pc-hidden"></canvas>
+        <img id="camera-snap-preview" class="pc-camera-video pc-hidden" alt="Camera snapshot" />
+        <p id="vision-summary" class="pc-muted">Show Polly what you see — stream live or snap a photo.</p>
+        <div class="pc-inline-controls">
+          <button id="camera-scan-btn" type="button" class="pc-btn pc-btn-accent">Scan Now</button>
+          <button id="camera-describe-btn" type="button" class="pc-btn pc-btn-ghost">Describe</button>
+          <button id="camera-flip-btn" type="button" class="pc-btn pc-btn-ghost">Flip</button>
+          <button id="camera-native-btn" type="button" class="pc-btn pc-btn-ghost">Snap Photo</button>
+          <button id="camera-album-btn" type="button" class="pc-btn pc-btn-ghost">Pick Photo</button>
+          <button id="camera-close-btn" type="button" class="pc-btn pc-btn-danger">Close</button>
+        </div>
+      </div>
+
+      <div id="streams-box" class="pc-camera-box pc-hidden">
+        <div id="eh-video-chips" class="pc-inline-controls" role="group" aria-label="Quick camera launch"></div>
+        <div class="pc-inline-controls pc-streams-row">
+          <label for="eh-video-source">Stream</label>
+          <select id="eh-video-source" aria-label="Video stream source">
+            <option value="">Loading sources…</option>
+          </select>
+          <span id="eh-video-status" class="pc-pill">Idle</span>
+        </div>
+        <div class="pc-inline-controls pc-streams-row">
+          <label for="eh-video-url">URL</label>
+          <input id="eh-video-url" type="url" placeholder="http://127.0.0.1:5000/api/camera/latest.jpg" />
+        </div>
+        <div class="pc-inline-controls">
+          <button id="eh-video-start-btn" type="button" class="pc-btn pc-btn-accent">Cast</button>
+          <button id="eh-video-fullscreen-btn" type="button" class="pc-btn pc-btn-ghost">Full Screen</button>
+          <button id="eh-video-snap-btn" type="button" class="pc-btn pc-btn-ghost">Snap</button>
+          <button id="eh-video-stop-btn" type="button" class="pc-btn pc-btn-danger">Stop</button>
+          <button id="eh-video-refresh-btn" type="button" class="pc-btn pc-btn-ghost">Refresh</button>
+        </div>
+        <p class="pc-muted">Voice: say "show me front door", "back foyer", "full screen", "shrink back down", or "stop camera". Double-tap glasses temple to exit.</p>
+      </div>
+
+      <div class="pc-row-between">
+        <div class="pc-tabs" role="tablist" aria-label="Companion Views">
+          <button id="tab-feed" type="button" class="pc-tab active" data-tab="feed">Pop-Ups &amp; Feed</button>
+          <button id="tab-logs" type="button" class="pc-tab" data-tab="logs">Logs</button>
+        </div>
+        <button id="clear-lenses-btn" type="button" class="pc-btn pc-btn-ghost">Clear Lenses</button>
+      </div>
+
+      <div id="panel-feed" class="pc-panel">
+        <div id="transcript-list" class="pc-transcript"></div>
+        <form id="ask-call-form" class="pc-ask-row" novalidate>
+          <label class="pc-sr-only" for="ask-call-input">Talk or send text to active workflow</label>
+          <input id="ask-call-input" type="text" placeholder="Just speak to your G2 glasses, or type here..." />
+          <button id="ask-call-submit" type="button" class="pc-btn pc-btn-accent">Send</button>
+        </form>
+      </div>
+
+      <div id="panel-logs" class="pc-panel pc-hidden">
+        <span id="logs-paused-pill" class="pc-pill">Listening: Active</span>
+        <ul id="workers-list" class="pc-list"></ul>
+        <ul id="logs-list" class="pc-list"></ul>
+      </div>
+
+      <div class="pc-row-between pc-foot-actions">
+        <span id="status-msg" class="pc-muted">Hands-free G2 voice · Say "co-pilot mode" or "call mode".</span>
+        <button id="disconnect-btn" type="button" class="pc-btn pc-btn-danger">Disconnect</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="./vendor/even-hub-sdk.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

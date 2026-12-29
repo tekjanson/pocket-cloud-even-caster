@@ -1,0 +1,30 @@
+{
+  "package_id": "dev.pocketcloud.evencaster",
+  "edition": "202601",
+  "name": "Pocket Cloud",
+  "version": "2.5.6",
+  "min_app_version": "2.2.10",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Connect to your self-hosted Pocket Cloud remote gateway for Mental Palace, Waymark, Scribe, and AGY Comms.",
+      "whitelist": [
+        "https://home.pocket-cloud.dev",
+        "https://pocket-cloud.dev"
+      ]
+    },
+    {
+      "name": "g2-microphone",
+      "desc": "Capture G2 microphone audio hands-free for Polly Pocket Call and Scribe."
+    },
+    {
+      "name": "phone-microphone",
+      "desc": "Optional phone microphone capture when switching away from G2 mics."
+    }
+  ],
+  "supported_languages": [
+    "en"
+  ]
+}

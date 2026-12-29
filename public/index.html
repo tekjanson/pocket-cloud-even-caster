@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Even Caster — Pocket Cloud G2 HUD</title>
+  <link rel="stylesheet" href="./shared-ui/tokens.css" />
+  <link rel="stylesheet" href="./shared-ui/motion.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="ec-shell">
+    <header class="ec-header">
+      <div class="ec-title-wrap">
+        <div class="ec-badge">G2</div>
+        <div>
+          <h1>Even Caster</h1>
+          <p class="ec-subtitle">Even Realities G2 Generative AGY HUD &amp; Public Internet Studio</p>
+        </div>
+      </div>
+      <div class="ec-header-controls">
+        <span id="sse-pill" class="ec-pill">Connecting...</span>
+        <span id="scribe-pill" class="ec-pill">Scribe Off · G2 Mic</span>
+        <span id="device-pill" class="ec-pill">Simulator Mode</span>
+        <label class="ec-inline-label" for="profile-select">
+          <span>Context</span>
+          <select id="profile-select" aria-label="Context Profile">
+            <option value="personal">Personal</option>
+            <option value="work">Work (Focus)</option>
+            <option value="home">Home</option>
+          </select>
+        </label>
+        <button id="connect-g2-btn" type="button" class="ec-btn ec-btn-ghost">Connect G2</button>
+      </div>
+    </header>
+
+    <main class="ec-grid">
+      <section class="ec-card ec-card-wide ec-desktop-only" id="even-ai-card">
+        <div class="ec-card-head">
+          <div>
+            <h2>Even AI Custom Agent (Native G2)</h2>
+            <p class="ec-muted">Point Even App -&gt; Even AI -&gt; Settings -&gt; Agent configuration -&gt; Custom agent to Pocket Cloud AGY.</p>
+          </div>
+          <button id="even-ai-reset-btn" type="button" class="ec-btn ec-btn-ghost">Reset Chat</button>
+        </div>
+
+        <div class="ec-even-ai-grid">
+          <div class="ec-kv-grid">
+            <div class="ec-kv-row">
+              <label for="even-ai-base-url">Base URL (OpenAI-compatible)</label>
+              <div class="ec-url-row">
+                <input id="even-ai-base-url" type="text" readonly />
+                <button id="copy-even-ai-url" type="button" class="ec-btn ec-btn-ghost">Copy</button>
+              </div>
+            </div>
+            <div class="ec-kv-row">
+              <label for="even-ai-model-id">Model ID (or pocket-cloud-fast)</label>
+              <div class="ec-url-row">
+                <input id="even-ai-model-id" type="text" value="pocket-cloud-agy" readonly />
+                <button id="copy-even-ai-model" type="button" class="ec-btn ec-btn-ghost">Copy</button>
+              </div>
+            </div>
+            <div class="ec-kv-row">
+              <label for="even-ai-token-cli">Generate Scoped Bearer Token (run on workstation)</label>
+              <div class="ec-url-row">
+                <input id="even-ai-token-cli" type="text" value="./scripts/clusterctl remote token" readonly />
+                <button id="copy-even-ai-cli" type="button" class="ec-btn ec-btn-ghost">Copy</button>
+              </div>
+            </div>
+            <div class="ec-even-ai-routing">
+              <div class="ec-kv-row">
+                <label for="even-ai-session-mode">Session Routing Mode</label>
+                <select id="even-ai-session-mode" aria-label="Even AI Session Routing Mode">
+                  <option value="default">Default AGY Session (Shared with Whisper Flow)</option>
+                  <option value="pinned">Dedicated Even AI Session</option>
+                  <option value="rolling">Rolling Chat (15m auto-reset)</option>
+                </select>
+              </div>
+              <div class="ec-kv-row">
+                <label for="even-ai-session-select">Target AGY Session</label>
+                <div class="ec-url-row">
+                  <select id="even-ai-session-select" aria-label="Even AI Target AGY Session">
+                    <option value="">(Auto-create / none pinned)</option>
+                  </select>
+                  <button id="even-ai-refresh-sessions" type="button" class="ec-btn ec-btn-ghost">Refresh</button>
+                </div>
+              </div>
+              <p id="even-ai-routing-note" class="ec-note">Routing: Default AGY session (shared with Whisper Flow).</p>
+            </div>
+          </div>
+
+          <div class="ec-even-ai-test">
+            <form id="even-ai-test-form" class="ec-ask-form">
+              <label class="ec-sr-only" for="even-ai-test-input">Test Even AI Custom Agent prompt</label>
+              <input
+                id="even-ai-test-input"
+                type="text"
+                placeholder="Test Even AI (e.g. Turn off kitchen lights, or Check cluster status)..."
+                autocomplete="off"
+                required
+              />
+              <button id="even-ai-test-submit" type="submit" class="ec-btn ec-btn-accent">Test Even AI</button>
+            </form>
+            <pre id="even-ai-test-reply" class="ec-reply-box" aria-live="polite">Ready. Say "new chat" anytime to reset the rolling AGY session.</pre>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="ec-subhead">Recent Even AI Exchanges</h3>
+          <ul id="even-ai-recent-list" class="ec-list"></ul>
+        </div>
+      </section>
+
+      <section class="ec-card ec-card-hud">
+        <div class="ec-card-head">
+          <h2>576×288 Waveguide HUD</h2>
+          <div class="ec-hud-meta">
+            <span id="hud-scene-badge" class="ec-chip">blank</span>
+            <span id="hud-agy-badge" class="ec-chip ec-chip-hidden">AGY thinking…</span>
+          </div>
+        </div>
+
+        <div id="live-stream-banner" class="ec-stream-banner ec-hidden" role="status">
+          <span id="live-stream-banner-text">LIVE Camera</span>
+          <div class="ec-stream-banner-actions">
+            <button id="live-stream-fullscreen-btn" type="button" class="ec-btn ec-btn-accent">Full Screen</button>
+            <button id="live-stream-exit-btn" type="button" class="ec-btn ec-btn-danger">Exit Camera</button>
+          </div>
+        </div>
+
+        <div id="hud-viewport" class="ec-waveguide" aria-live="polite">
+          <img id="wg-pause-dot" class="ec-wg-pause-dot ec-hidden" alt="Polly paused" />
+          <div class="ec-wg-header">
+            <span id="wg-header">Pocket Cloud</span>
+            <span id="wg-page"></span>
+          </div>
+          <div class="ec-wg-stage">
+            <img id="wg-visual" class="ec-wg-visual ec-hidden" alt="" />
+            <div id="wg-body" class="ec-wg-body"></div>
+          </div>
+          <div id="wg-footer" class="ec-wg-footer"></div>
+        </div>
+
+        <div class="ec-sim-controls ec-desktop-only">
+          <button id="sim-up" type="button" class="ec-btn ec-btn-ghost">Swipe Up</button>
+          <button id="sim-down" type="button" class="ec-btn ec-btn-ghost">Swipe Down</button>
+          <button id="sim-tap" type="button" class="ec-btn ec-btn-accent">Tap / Pause</button>
+          <button id="sim-dbltap" type="button" class="ec-btn ec-btn-ghost">Double-Tap</button>
+          <button id="sim-back" type="button" class="ec-btn ec-btn-ghost">Back</button>
+          <button id="sim-pin" type="button" class="ec-btn ec-btn-ghost">Pin</button>
+          <button id="sim-screen" type="button" class="ec-btn ec-btn-ghost">Screen Off</button>
+          <label class="ec-sr-only" for="idle-timeout-select">Idle HUD Fade</label>
+          <select id="idle-timeout-select" aria-label="Idle HUD Fade Timeout">
+            <option value="0">Fade: Off</option>
+            <option value="10">Fade: 10s</option>
+            <option value="20">Fade: 20s</option>
+            <option value="30">Fade: 30s</option>
+            <option value="60">Fade: 60s</option>
+            <option value="120">Fade: 2m</option>
+          </select>
+          <button id="sim-clear" type="button" class="ec-btn ec-btn-danger">Clear</button>
+        </div>
+      </section>
+
+      <section class="ec-card" id="polly-call-card">
+        <div class="ec-card-head">
+          <h2>Polly Voice &amp; G2 Display</h2>
+          <div class="ec-hud-meta">
+            <span id="call-status-pill" class="ec-pill">LIVE</span>
+            <button id="call-pause-btn" type="button" class="ec-btn ec-btn-ghost">Pause</button>
+            <button id="call-camera-btn" type="button" class="ec-btn ec-btn-accent">Camera</button>
+            <button id="call-audio-btn" type="button" class="ec-btn ec-btn-ghost" aria-pressed="false">Audio: OFF</button>
+            <button id="call-mic-btn" type="button" class="ec-btn ec-btn-ghost">Mic: G2</button>
+          </div>
+        </div>
+
+        <div id="workflow-pills" class="ec-preset-row" role="group" aria-label="G2 Workflows"></div>
+
+        <div id="camera-box" class="ec-camera-box ec-hidden">
+          <video id="camera-video" class="ec-camera-video ec-hidden" autoplay playsinline muted></video>
+          <canvas id="camera-canvas" class="ec-hidden"></canvas>
+          <img id="camera-snap-preview" class="ec-camera-video ec-hidden" alt="Camera snapshot" />
+          <p id="vision-summary" class="ec-muted">Show Polly what you see — stream live or snap a photo.</p>
+          <div class="ec-preset-row">
+            <button id="camera-scan-btn" type="button" class="ec-btn ec-btn-accent">Scan Now</button>
+            <button id="camera-describe-btn" type="button" class="ec-btn ec-btn-ghost">Describe</button>
+            <button id="camera-flip-btn" type="button" class="ec-btn ec-btn-ghost">Flip</button>
+            <button id="camera-native-btn" type="button" class="ec-btn ec-btn-ghost">Snap Photo</button>
+            <button id="camera-album-btn" type="button" class="ec-btn ec-btn-ghost">Pick Photo</button>
+            <button id="camera-close-btn" type="button" class="ec-btn ec-btn-danger">Close</button>
+          </div>
+        </div>
+
+        <div class="ec-preset-row">
+          <button id="call-view-transcript" type="button" class="ec-btn ec-btn-accent">Transcript</button>
+          <button id="call-view-logs" type="button" class="ec-btn ec-btn-ghost">Recent Logs</button>
+          <button id="call-view-workers" type="button" class="ec-btn ec-btn-ghost">Workers</button>
+          <button id="call-clear-btn" type="button" class="ec-btn ec-btn-ghost">Clear Lenses</button>
+        </div>
+        <form id="call-text-form" class="ec-ask-form">
+          <label class="ec-sr-only" for="call-text-input">Send voice or text prompt to active workflow</label>
+          <input id="call-text-input" type="text" placeholder="Just speak to G2, or type a message / workflow command..." autocomplete="off" />
+          <button id="call-text-submit" type="submit" class="ec-btn ec-btn-accent">Send</button>
+        </form>
+        <div class="ec-split-lists">
+          <div>
+            <h3 class="ec-subhead">Live Feed &amp; Transcript</h3>
+            <ul id="call-transcript-list" class="ec-list"></ul>
+          </div>
+          <div>
+            <h3 class="ec-subhead">Recent Call Logs</h3>
+            <ul id="call-logs-list" class="ec-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="ec-card ec-desktop-only" id="workflows-card">
+        <div class="ec-card-head">
+          <h2>Floating Display &amp; Custom Workflows</h2>
+          <span class="ec-muted">Zero-menu voice platform</span>
+        </div>
+
+        <form id="display-float-form" class="ec-toast-form">
+          <label class="ec-sr-only" for="display-title">Floating card title</label>
+          <input id="display-title" type="text" placeholder="Title (e.g. Co-Pilot Tip)" />
+          <label class="ec-sr-only" for="display-text">Floating card text</label>
+          <input id="display-text" type="text" placeholder="Text to float on glasses..." required />
+          <label class="ec-sr-only" for="display-ttl">Auto-clear seconds</label>
+          <input id="display-ttl" type="number" min="0" max="3600" placeholder="TTL sec (0=stay)" />
+          <button id="display-float-submit" type="submit" class="ec-btn ec-btn-accent">Float on G2</button>
+        </form>
+
+        <form id="workflow-create-form" class="ec-memory-form">
+          <label class="ec-sr-only" for="wf-name">Workflow name</label>
+          <input id="wf-name" type="text" placeholder="Workflow name (e.g. Sales Coach)" required />
+          <label class="ec-sr-only" for="wf-mode">Workflow mode</label>
+          <select id="wf-mode" aria-label="Workflow Mode">
+            <option value="direct">Direct (answers every utterance)</option>
+            <option value="ambient">Ambient (silent unless helpful tip)</option>
+            <option value="passive">Passive (clear until command)</option>
+          </select>
+          <label class="ec-sr-only" for="wf-prompt">Workflow system prompt</label>
+          <input id="wf-prompt" type="text" placeholder="Instructions for Polly in this workflow..." required />
+          <button id="wf-create-submit" type="submit" class="ec-btn ec-btn-accent">Create Workflow</button>
+        </form>
+
+        <div>
+          <h3 class="ec-subhead">Registered Workflows</h3>
+          <ul id="workflow-list" class="ec-list"></ul>
+        </div>
+      </section>
+
+      <section class="ec-card ec-desktop-only" id="ask-card">
+        <div class="ec-card-head">
+          <h2>Replace My Vision (AGY)</h2>
+          <span class="ec-muted">Voice or text → instant HUD</span>
+        </div>
+
+        <form id="ask-form" class="ec-ask-form">
+          <label class="ec-sr-only" for="ask-input">Ask AGY to replace what you see</label>
+          <input
+            id="ask-input"
+            type="text"
+            placeholder="e.g. Show my Waymark groceries, ESP32 SPI pins, or living room controls..."
+            autocomplete="off"
+            required
+          />
+          <button id="ask-submit" type="submit" class="ec-btn ec-btn-accent">Cast to HUD</button>
+        </form>
+
+        <div class="ec-preset-row">
+          <button type="button" class="ec-btn ec-btn-accent ec-preset-btn" data-preset="call-transcript">Call Transcript</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="call-logs">Recent Logs</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="quick-menu">Quick Menu</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="home-menu">Tools Menu</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="palace">Mental Palace</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="comms">AGY Comms</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="waymark">Waymark</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="recap">Day Recap</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="status">Cluster Status</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="home">Home Controls</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="checklist-demo">Checklist</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="stepper-demo">Stepper</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="pinout-demo">ESP32 Pinout</button>
+          <button type="button" class="ec-btn ec-btn-ghost ec-preset-btn" data-preset="blank">Blank Lenses</button>
+        </div>
+
+        <form id="toast-form" class="ec-toast-form">
+          <label class="ec-sr-only" for="toast-title">Toast title</label>
+          <input id="toast-title" type="text" placeholder="Alert title (e.g. Front Door)" />
+          <label class="ec-sr-only" for="toast-body">Toast message</label>
+          <input id="toast-body" type="text" placeholder="Short toast message" />
+          <label class="ec-sr-only" for="toast-priority">Toast priority</label>
+          <select id="toast-priority" aria-label="Toast priority">
+            <option value="normal">Normal</option>
+            <option value="high">High (breaks Work Focus)</option>
+          </select>
+          <button type="submit" class="ec-btn ec-btn-ghost">Send Toast</button>
+        </form>
+      </section>
+
+      <section class="ec-card ec-desktop-only" id="video-stream-card">
+        <div class="ec-card-head">
+          <div>
+            <h2>Live Video Streams</h2>
+            <p class="ec-subtitle">Voice: say "show me front door", "back foyer", "full screen", "shrink back down", or "stop camera" / double-tap glasses to exit.</p>
+          </div>
+          <span class="ec-pill" id="video-stream-pill">Idle</span>
+        </div>
+
+        <div id="video-chips" class="ec-preset-row" role="group" aria-label="Quick camera launch"></div>
+
+        <div class="ec-field-group">
+          <label class="ec-label" for="video-source-select">Stream source</label>
+          <div class="ec-inline-controls">
+            <select id="video-source-select" aria-label="Stream source">
+              <option value="">Discovering sources...</option>
+            </select>
+            <button id="video-refresh-btn" type="button" class="ec-btn ec-btn-ghost">Refresh</button>
+          </div>
+        </div>
+
+        <div class="ec-field-group">
+          <label class="ec-label" for="video-custom-url">Custom HTTP stream or snapshot URL (optional)</label>
+          <input id="video-custom-url" type="url" placeholder="http://127.0.0.1:5000/api/camera/latest.jpg" />
+        </div>
+
+        <div class="ec-inline-controls">
+          <label class="ec-inline-label" for="video-rotate-select">
+            Rotate
+            <select id="video-rotate-select" aria-label="Stream rotation">
+              <option value="0">0°</option>
+              <option value="90">90°</option>
+              <option value="180">180°</option>
+              <option value="270">270°</option>
+            </select>
+          </label>
+          <label class="ec-inline-label" for="video-reticle-check">
+            <input id="video-reticle-check" type="checkbox" />
+            Reticle
+          </label>
+        </div>
+
+        <div class="ec-preset-row">
+          <button id="video-start-btn" type="button" class="ec-btn ec-btn-primary">Start Stream</button>
+          <button id="video-fullscreen-btn" type="button" class="ec-btn ec-btn-ghost">Full Screen</button>
+          <button id="video-snap-btn" type="button" class="ec-btn ec-btn-accent">Snap Frame</button>
+          <button id="video-stop-btn" type="button" class="ec-btn ec-btn-ghost">Stop Stream</button>
+        </div>
+      </section>
+
+      <section class="ec-card" id="rtmp-ingest-card">
+        <div class="ec-card-head">
+          <div>
+            <h2>SJCAM C300 Live &amp; Captures</h2>
+            <p class="ec-subtitle">Stream real-time H.264 video and save button snapshots to Browser, Even G2 Glasses, and Polly AI.</p>
+          </div>
+          <span class="ec-pill" id="rtmp-status-pill">Checking…</span>
+        </div>
+
+        <div class="ec-field-group">
+          <label class="ec-label" for="rtmp-lan-url">Home Wi-Fi RTMP URL (SJCAM Custom RTMP)</label>
+          <div class="ec-inline-controls">
+            <input id="rtmp-lan-url" type="text" readonly aria-label="Home Wi-Fi RTMP URL" />
+            <button id="rtmp-copy-lan-btn" type="button" class="ec-btn ec-btn-ghost">Copy URL</button>
+          </div>
+        </div>
+
+        <div class="ec-field-group">
+          <label class="ec-label" for="rtmp-key-input">Stream Key</label>
+          <div class="ec-inline-controls">
+            <input id="rtmp-key-input" type="text" readonly aria-label="RTMP Stream Key" />
+            <button id="rtmp-copy-key-btn" type="button" class="ec-btn ec-btn-ghost">Copy Key</button>
+            <button id="rtmp-rotate-btn" type="button" class="ec-btn ec-btn-ghost">Rotate Key</button>
+          </div>
+        </div>
+
+        <div class="ec-inline-controls">
+          <label class="ec-inline-label" for="rtmp-polly-check">
+            <input id="rtmp-polly-check" type="checkbox" checked />
+            Auto-feed Polly AI context
+          </label>
+          <button id="rtmp-save-cap-btn" type="button" class="ec-btn ec-btn-accent">Save Capture</button>
+          <button id="rtmp-cast-g2-btn" type="button" class="ec-btn ec-btn-primary">Cast SJCAM to G2</button>
+          <a id="rtmp-mjpeg-link" class="ec-btn ec-btn-ghost" href="./api/rtmp/stream.mjpg" target="_blank" rel="noopener noreferrer">Open Live MJPEG</a>
+        </div>
+
+        <p class="ec-muted">
+          <strong>Echo Bridge:</strong> streams over HTTPS to Pocket Cloud (home Wi-Fi or 5G hotspot).
+          <strong>Home Wi-Fi RTMP:</strong> use the RTMP URL above on port <span id="rtmp-port-label">1935</span> (<span id="rtmp-lan-ip-label">this host</span>).
+        </p>
+
+        <div id="rtmp-preview-wrap" class="ec-rtmp-preview ec-hidden">
+          <img id="rtmp-preview-img" class="ec-rtmp-img" alt="Live SJCAM RTMP stream" />
+        </div>
+
+        <div class="ec-shutter-panel" id="shutter-config-panel">
+          <div class="ec-captures-head">
+            <h3 class="ec-subhead">AB Shutter3 &rarr; AGY Prompt Wrapper</h3>
+            <span id="shutter-status-pill" class="ec-pill">Active</span>
+          </div>
+          <div class="ec-preset-row ec-shutter-presets" id="shutter-presets-row">
+            <button type="button" class="ec-btn ec-btn-ghost ec-btn-sm ec-shutter-preset-btn" data-shutter-preset="analyze">Quick Analyze</button>
+            <button type="button" class="ec-btn ec-btn-ghost ec-btn-sm ec-shutter-preset-btn" data-shutter-preset="whiteboard">Whiteboard</button>
+            <button type="button" class="ec-btn ec-btn-ghost ec-btn-sm ec-shutter-preset-btn" data-shutter-preset="receipt">Receipt OCR</button>
+            <button type="button" class="ec-btn ec-btn-ghost ec-btn-sm ec-shutter-preset-btn" data-shutter-preset="hardware">Hardware ID</button>
+            <button type="button" class="ec-btn ec-btn-ghost ec-btn-sm ec-shutter-preset-btn" data-shutter-preset="cad">CAD Idea</button>
+          </div>
+          <div class="ec-field-group">
+            <label class="ec-label" for="shutter-label-input">Wrapper Label</label>
+            <input id="shutter-label-input" type="text" placeholder="e.g. Quick Analyze or PCB Inspect" />
+          </div>
+          <div class="ec-field-group">
+            <label class="ec-label" for="shutter-prompt-input">AGY Prompt Wrapper (say to Polly / G2 anytime to change)</label>
+            <textarea id="shutter-prompt-input" rows="2" placeholder="Instructions sent to AGY with every shutter photo..."></textarea>
+          </div>
+          <div class="ec-inline-controls">
+            <label class="ec-inline-label" for="shutter-auto-agy-check">
+              <input id="shutter-auto-agy-check" type="checkbox" checked />
+              Auto-start AGY on shutter press
+            </label>
+            <label class="ec-inline-label" for="shutter-session-select">
+              Session
+              <select id="shutter-session-select" aria-label="Shutter AGY session policy">
+                <option value="new">New AGY session</option>
+                <option value="default">Default session</option>
+              </select>
+            </label>
+            <button id="shutter-save-btn" type="button" class="ec-btn ec-btn-accent">Save Wrapper</button>
+          </div>
+        </div>
+
+        <div class="ec-captures-head">
+          <h3 class="ec-subhead">Saved Captures (Button &amp; Snapshots)</h3>
+          <span id="captures-count-pill" class="ec-muted">0 saved</span>
+        </div>
+        <div id="captures-grid" class="ec-captures-grid"></div>
+      </section>
+
+      <section class="ec-card ec-desktop-only" id="pairing-card">
+        <div class="ec-card-head">
+          <h2>iPhone &amp; Even App Pairing</h2>
+          <div class="ec-pair-tabs">
+            <button id="pair-mode-public" type="button" class="ec-btn ec-btn-accent">Public HTTPS</button>
+            <button id="pair-mode-lan" type="button" class="ec-btn ec-btn-ghost">LAN HTTP</button>
+          </div>
+        </div>
+
+        <div class="ec-pairing-body">
+          <div id="pair-qr-box" class="ec-qr-box" aria-label="Even App QR Code"></div>
+          <div class="ec-pair-info">
+            <p id="pair-desc" class="ec-muted">
+              Scan in the Even Realities iPhone app (Even Hub Developer Mode) to run on G2 anywhere over the internet.
+            </p>
+            <div class="ec-url-row">
+              <label class="ec-sr-only" for="pair-url-input">Pairing URL</label>
+              <input id="pair-url-input" type="text" readonly />
+              <button id="copy-pair-url" type="button" class="ec-btn ec-btn-ghost">Copy</button>
+            </div>
+            <p id="pair-auth-note" class="ec-note"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="ec-card ec-card-wide ec-desktop-only" id="palace-card">
+        <div class="ec-card-head">
+          <h2>Mental Palace, Scribe &amp; AGY Comms</h2>
+          <div class="ec-hud-meta">
+            <label class="ec-inline-label" for="scribe-mic-select">
+              <span>Mic</span>
+              <select id="scribe-mic-select" aria-label="Scribe Microphone Source">
+                <option value="glasses">G2 Mic (Default)</option>
+                <option value="phone">Phone Mic</option>
+              </select>
+            </label>
+            <button id="scribe-toggle-btn" type="button" class="ec-btn ec-btn-ghost">Start Scribe</button>
+            <button id="recap-btn" type="button" class="ec-btn ec-btn-accent">Day Recap</button>
+          </div>
+        </div>
+
+        <form id="memory-form" class="ec-memory-form">
+          <label class="ec-sr-only" for="memory-title">Memory title</label>
+          <input id="memory-title" type="text" placeholder="Title (optional)" autocomplete="off" />
+          <label class="ec-sr-only" for="memory-category">Memory category</label>
+          <select id="memory-category" aria-label="Memory Category">
+            <option value="Highlight">Highlight</option>
+            <option value="Commitment">Commitment</option>
+            <option value="Idea">Idea</option>
+            <option value="Fact">Fact</option>
+          </select>
+          <label class="ec-sr-only" for="memory-content">Save highlight to Waymark Mental Palace</label>
+          <input
+            id="memory-content"
+            type="text"
+            placeholder="Save a highlight, commitment, or idea directly to Pocket Cloud Mental Palace..."
+            autocomplete="off"
+            required
+          />
+          <button id="memory-submit" type="submit" class="ec-btn ec-btn-accent">Remember</button>
+        </form>
+
+        <div class="ec-palace-grid">
+          <div>
+            <div class="ec-subhead-row">
+              <h3 class="ec-subhead">Waymark Mental Palace</h3>
+              <a id="palace-sheet-link" class="ec-link ec-chip-hidden" target="_blank" rel="noopener noreferrer">Open Sheet</a>
+            </div>
+            <ul id="palace-memories-list" class="ec-list"></ul>
+          </div>
+          <div>
+            <h3 class="ec-subhead">AGY Comms Sessions</h3>
+            <ul id="comms-sessions-list" class="ec-list"></ul>
+          </div>
+          <div>
+            <h3 class="ec-subhead">Waymark Sheets</h3>
+            <ul id="waymark-sheets-list" class="ec-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="ec-card ec-desktop-only" id="history-card">
+        <div class="ec-card-head">
+          <h2>Scene History &amp; Activity</h2>
+          <span class="ec-muted">Click any scene to restore</span>
+        </div>
+        <div class="ec-split-lists">
+          <div>
+            <h3 class="ec-subhead">History Stack</h3>
+            <ul id="history-list" class="ec-list"></ul>
+          </div>
+          <div>
+            <h3 class="ec-subhead">Activity</h3>
+            <ul id="activity-list" class="ec-list"></ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./shared-ui/dom.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

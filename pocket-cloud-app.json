@@ -1,0 +1,41 @@
+{
+  "name": "even-caster",
+  "displayName": "Even Caster",
+  "version": "1.0.33",
+  "description": "Even Realities G2 Generative AGY HUD & Public Internet Studio for Pocket Cloud",
+  "port": 4100,
+  "basePath": "/even-caster",
+  "routePrefix": "/even-caster",
+  "hostname": "even-caster.local",
+  "healthPath": "/even-caster/api/health",
+  "entry": "server.js",
+  "sharedLibs": [
+    "event-bus",
+    "app-kit",
+    "ui-kit",
+    "context-router",
+    "command-bus",
+    "agent-harness"
+  ],
+  "defaultRole": "workstation",
+  "icon": "G2",
+  "color": "#00e676",
+  "defaultEnv": {
+    "PORT": "4100",
+    "BASE_PATH": "/even-caster",
+    "NODE_ENV": "production",
+    "CLUSTER_AGENT_URL": "http://127.0.0.1:8080",
+    "WHISPER_URL": "http://127.0.0.1:8787/inference",
+    "HUD_AGY_MODEL": "gemini-helium-medium",
+    "HUD_INGEST_MODEL": "gemini-helium-low",
+    "EVEN_AI_MODEL": "gemini-helium-medium",
+    "HOME_HUB_URL": "http://127.0.0.1:3100/home-hub",
+    "SOUND_CASTER_URL": "http://127.0.0.1:3600/sound-caster",
+    "MEDIA_CASTER_URL": "http://127.0.0.1:3900/media-caster",
+    "PAPER_CASTER_URL": "http://127.0.0.1:4000/paper-caster",
+    "DRONE_CASTER_URL": "http://127.0.0.1:4600/drone-caster",
+    "FRIGATE_URL": "http://127.0.0.1:5000",
+    "MQTT_HOST": "127.0.0.1",
+    "MQTT_PORT": "1883"
+  }
+}
