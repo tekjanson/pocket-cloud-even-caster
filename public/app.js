@@ -165,9 +165,34 @@
   let lastLayoutKey = "";
   let lastPushedPayloadJson = "";
   let g2LastImageKey = "";
+  let g2LastTileKeys = {};
   let g2PushInFlight = false;
   let g2PendingCompiled = null;
+  let g2PendingVideoFrame = null;
+  let g2CachedPauseDotCompiled = null;
+  let g2CachedCameraCompiled = null;
+  let g2OptimisticPause = null;
+  let lastVideoStatusDomAt = 0;
   let g2ExitingApp = false;
+
+  function b64ToByteArray(b64) {
+    if (!b64 || typeof b64 !== "string") return null;
+    try {
+      const bin = window.atob(b64);
+      const out = new Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
+  function isSdkFailure(res) {
+    if (res === false) return true;
+    if (typeof res === "number") return res !== 0;
+    if (typeof res === "string") return res !== "success" && res !== "0";
+    return false;
+  }
   let g2AppExited = false;
   let g2LastExitAt = 0;
   let g2MicRunning = false;
@@ -514,11 +539,11 @@
       if (!g2MicRunning || !g2Speaking) return;
       const now = Date.now();
       const elapsed = now - g2SpeechStartAt;
-      const hangoverMs = elapsed >= 1800 ? 900 : 750;
+      const hangoverMs = elapsed >= 1800 ? 780 : 460;
       if (now - g2LastSpeechAt >= hangoverMs || g2UtteranceBytes >= CALL_MAX_UTTERANCE_BYTES) {
         flushG2VoiceBuffer();
       }
-    }, 180);
+    }, 80);
   }
 
   async function stopG2MicLoop() {
@@ -708,67 +733,150 @@
     ].join("|");
   }
 
+  function pushVideoFrameToGlasses(frame) {
+    if (!g2Bridge || !frame || !g2Started || g2ExitingApp || g2AppExited) return;
+    if (g2OptimisticPause && Date.now() < g2OptimisticPause.until && g2OptimisticPause.paused) return;
+    g2PendingVideoFrame = frame;
+    if (g2PushInFlight) return;
+    drainG2Queue();
+  }
+
   async function pushToGlassesHardware(compiled) {
     if (!g2Bridge || !compiled || !compiled.sdkContainer || g2ExitingApp || g2AppExited) return;
     g2PendingCompiled = compiled;
+    g2PendingVideoFrame = null;
+    if (g2PushInFlight) return;
+    await drainG2Queue();
+  }
+
+  async function drainG2Queue() {
     if (g2PushInFlight) return;
     g2PushInFlight = true;
     try {
-      while (g2PendingCompiled) {
-        const current = g2PendingCompiled;
-        g2PendingCompiled = null;
-        const payloadJson = JSON.stringify(current.sdkContainer);
-        const imageUpdates = Array.isArray(current.imageUpdates) && current.imageUpdates.length
-          ? current.imageUpdates
-          : current.imageUpdate && current.imageUpdate.imageData
-            ? [current.imageUpdate]
-            : [];
-        const imgKey = imageUpdates
-          .map((u) => u.key || String((u.imageData && u.imageData.length) || 0))
-          .join("|");
-        if (g2Started && payloadJson === lastPushedPayloadJson && imgKey === g2LastImageKey) {
+      while (g2PendingCompiled || g2PendingVideoFrame) {
+        if (g2PendingCompiled) {
+          const current = g2PendingCompiled;
+          g2PendingCompiled = null;
+          const payloadJson = JSON.stringify(current.sdkContainer);
+          const imageUpdates = Array.isArray(current.imageUpdates) && current.imageUpdates.length
+            ? current.imageUpdates
+            : current.imageUpdate && current.imageUpdate.imageData
+              ? [current.imageUpdate]
+              : [];
+          const imgKey = imageUpdates
+            .map((u) => u.key || String((u.imageData && u.imageData.length) || 0))
+            .join("|");
+          if (g2Started && payloadJson === lastPushedPayloadJson && imgKey === g2LastImageKey) {
+            continue;
+          }
+          const layoutKey = buildContainerLayoutKey(current);
+          try {
+            if (!g2Started) {
+              const res = await g2Bridge.createStartUpPageContainer(current.sdkContainer);
+              if (isSdkFailure(res)) {
+                await g2Bridge.rebuildPageContainer(current.sdkContainer);
+              }
+              g2Started = true;
+              lastLayoutKey = layoutKey;
+              lastPushedPayloadJson = payloadJson;
+              g2LastImageKey = "";
+              g2LastTileKeys = {};
+            } else if (layoutKey !== lastLayoutKey || current.sceneType === "list") {
+              await g2Bridge.rebuildPageContainer(current.sdkContainer);
+              lastLayoutKey = layoutKey;
+              lastPushedPayloadJson = payloadJson;
+              g2LastImageKey = "";
+              g2LastTileKeys = {};
+            } else if (payloadJson !== lastPushedPayloadJson) {
+              const txtContainers = current.sdkContainer.textObject || [];
+              for (const tc of txtContainers) {
+                if (g2PendingCompiled) break;
+                await g2Bridge.textContainerUpgrade({
+                  containerID: tc.containerID,
+                  containerName: tc.containerName,
+                  content: tc.content,
+                  textColor: tc.textColor,
+                });
+              }
+              lastPushedPayloadJson = payloadJson;
+            }
+            if (imageUpdates.length && imgKey !== g2LastImageKey && typeof g2Bridge.updateImageRawData === "function") {
+              let preempted = false;
+              let allOk = true;
+              for (const upd of imageUpdates) {
+                if (g2PendingCompiled) {
+                  preempted = true;
+                  break;
+                }
+                if (!upd || !upd.imageData) continue;
+                if (upd.key && g2LastTileKeys[upd.containerID] === upd.key) continue;
+                const imgRes = await g2Bridge.updateImageRawData({
+                  containerID: upd.containerID,
+                  containerName: upd.containerName,
+                  imageData: upd.imageData,
+                });
+                if (isSdkFailure(imgRes)) {
+                  allOk = false;
+                  break;
+                }
+                if (upd.key) g2LastTileKeys[upd.containerID] = upd.key;
+              }
+              if (!preempted) {
+                g2LastImageKey = allOk ? imgKey : "";
+                if (!allOk) g2LastTileKeys = {};
+              }
+            } else if (!imageUpdates.length) {
+              g2LastImageKey = "";
+              g2LastTileKeys = {};
+            }
+          } catch (err) {
+            g2LastTileKeys = {};
+            g2LastImageKey = "";
+            console.warn("[even-caster] G2 render warning:", err && err.message ? err.message : err);
+          }
           continue;
         }
-        const layoutKey = buildContainerLayoutKey(current);
-        try {
-          if (!g2Started) {
-            await g2Bridge.createStartUpPageContainer(current.sdkContainer);
-            g2Started = true;
-            lastLayoutKey = layoutKey;
-            lastPushedPayloadJson = payloadJson;
-            g2LastImageKey = "";
-          } else if (layoutKey !== lastLayoutKey || current.sceneType === "list") {
-            await g2Bridge.rebuildPageContainer(current.sdkContainer);
-            lastLayoutKey = layoutKey;
-            lastPushedPayloadJson = payloadJson;
-            g2LastImageKey = "";
-          } else if (payloadJson !== lastPushedPayloadJson) {
-            const txtContainers = current.sdkContainer.textObject || [];
-            for (const tc of txtContainers) {
-              await g2Bridge.textContainerUpgrade({
-                containerID: tc.containerID,
-                containerName: tc.containerName,
-                content: tc.content,
-                textColor: tc.textColor,
+
+        if (g2PendingVideoFrame) {
+          const frame = g2PendingVideoFrame;
+          g2PendingVideoFrame = null;
+          if (!g2Started || g2ExitingApp || g2AppExited || frame.pauseIndicator || frame.screenOff) continue;
+          if (g2OptimisticPause && Date.now() < g2OptimisticPause.until && g2OptimisticPause.paused) continue;
+          const tiles = Array.isArray(frame.tiles) ? frame.tiles : [];
+          if (!tiles.length || typeof g2Bridge.updateImageRawData !== "function") continue;
+          try {
+            let preempted = false;
+            let allOk = true;
+            for (const t of tiles) {
+              if (g2PendingCompiled || g2PendingVideoFrame) {
+                preempted = true;
+                break;
+              }
+              if (!t || t.changed === false || !t.b64) continue;
+              if (t.key && g2LastTileKeys[t.containerID] === t.key) continue;
+              const bytes = b64ToByteArray(t.b64);
+              if (!bytes || !bytes.length) continue;
+              const imgRes = await g2Bridge.updateImageRawData({
+                containerID: t.containerID,
+                containerName: t.containerName,
+                imageData: bytes,
               });
+              if (isSdkFailure(imgRes)) {
+                allOk = false;
+                break;
+              }
+              if (t.key) g2LastTileKeys[t.containerID] = t.key;
             }
-            lastPushedPayloadJson = payloadJson;
-          }
-          if (imageUpdates.length && imgKey !== g2LastImageKey && typeof g2Bridge.updateImageRawData === "function") {
-            for (const upd of imageUpdates) {
-              if (!upd || !upd.imageData) continue;
-              await g2Bridge.updateImageRawData({
-                containerID: upd.containerID,
-                containerName: upd.containerName,
-                imageData: upd.imageData,
-              });
+            if (!preempted && allOk) {
+              g2LastImageKey = tiles.map((t) => t.key || "").join("|");
+            } else if (!allOk) {
+              g2LastTileKeys = {};
+              g2LastImageKey = "";
             }
-            g2LastImageKey = imgKey;
-          } else if (!imageUpdates.length) {
+          } catch {
+            g2LastTileKeys = {};
             g2LastImageKey = "";
           }
-        } catch (err) {
-          console.warn("[even-caster] G2 render warning:", err && err.message ? err.message : err);
         }
       }
     } finally {
@@ -835,12 +943,22 @@
     return true;
   }
 
-  function isLeftTempleTap(ev) {
+  function isVideoActiveState(video, activeScene) {
+    if (video && video.streaming) return true;
+    return Boolean(
+      activeScene &&
+        activeScene.type !== "list" &&
+        activeScene.source !== "video:list" &&
+        (activeScene.channel === "video" || String(activeScene.source || "").startsWith("video:"))
+    );
+  }
+
+  function isTempleTapEvent(ev) {
     if (!ev || typeof ev !== "object") return false;
     if (ev.audioEvent || ev.menuItemClickEvent) return false;
     if (ev.sysEvent && (ev.sysEvent.imuData || ev.sysEvent.systemExitReasonCode !== undefined)) return false;
     const src = normalizeG2EventSource(extractG2EventSource(ev));
-    if (src !== "glasses_l") return false;
+    if (src === "ring") return false;
     const OsEv = (g2SdkMod && g2SdkMod.OsEventTypeList) || {};
     const et = extractG2EventType(ev);
     if (et === null || et === undefined) {
@@ -850,8 +968,11 @@
     return et === OsEv.CLICK_EVENT || et === 0 || etStr === "0" || etStr === "CLICK_EVENT";
   }
 
-  let g2PauseToggleInFlight = false;
-  let g2LastLeftTapAt = 0;
+  function isLeftTempleTap(ev) {
+    return isTempleTapEvent(ev) && normalizeG2EventSource(extractG2EventSource(ev)) === "glasses_l";
+  }
+
+  let g2LastTempleTapAt = 0;
   let g2LastDoubleTapAt = 0;
 
   function isDoubleTapEvent(ev) {
@@ -867,21 +988,49 @@
     );
   }
 
-  async function toggleG2PauseFromLeftTemple() {
+  async function toggleG2PauseFromTemple(eventSource = "glasses_l", { videoActive = false } = {}) {
     const now = Date.now();
-    if (g2PauseToggleInFlight || now - g2LastLeftTapAt < 350) return;
-    g2PauseToggleInFlight = true;
-    g2LastLeftTapAt = now;
+    if (now - g2LastTempleTapAt < 260) return;
+    const src = eventSource || "glasses_l";
+    g2LastTempleTapAt = now;
     resetG2VadState();
     g2PreRoll = [];
+
+    const currentlyPaused = g2OptimisticPause && now < g2OptimisticPause.until
+      ? g2OptimisticPause.paused
+      : videoActive
+        ? Boolean(
+            latestState && latestState.video && latestState.video.streaming
+              ? latestState.video.paused
+              : latestState && latestState.call && latestState.call.listeningPaused
+          )
+        : Boolean(latestState && latestState.call && latestState.call.listeningPaused);
+    const nextPaused = !currentlyPaused;
+
+    g2OptimisticPause = { paused: nextPaused, until: now + 2500 };
+    g2PendingVideoFrame = null;
+    if (g2Bridge) {
+      if (nextPaused && g2CachedPauseDotCompiled) {
+        pushToGlassesHardware(g2CachedPauseDotCompiled);
+      } else if (!nextPaused && videoActive && g2CachedCameraCompiled) {
+        pushToGlassesHardware(g2CachedCameraCompiled);
+      }
+    }
     try {
-      const res = await apiPost("hud/input", { kind: "tap", eventSource: "glasses_l", fromGlasses: true });
+      const res = await apiPost("hud/input", { kind: "tap", eventSource: src, paused: nextPaused, fromGlasses: true });
       const paused = Boolean((res && res.paused) || (res && res.call && res.call.listeningPaused));
-      toastUi(paused ? "Polly paused (left temple)" : "Polly resumed (left temple)");
+      if (g2OptimisticPause && paused === g2OptimisticPause.paused) {
+        g2OptimisticPause = null;
+      }
+      const inCam = Boolean(videoActive || (res && res.videoActive));
+      if (inCam) {
+        toastUi(paused ? "Paused · Tap temple to return to camera" : "Camera feed restored · Listening");
+      } else {
+        toastUi(paused ? "Polly paused (left temple)" : "Polly resumed (left temple)");
+      }
     } catch (err) {
+      g2OptimisticPause = null;
       toastUi(`Pause toggle failed: ${err && err.message ? err.message : "error"}`, "error");
-    } finally {
-      g2PauseToggleInFlight = false;
     }
   }
 
@@ -989,14 +1138,8 @@
 
         if (g2ExitingApp || g2AppExited) return;
 
+        const videoActive = Boolean(latestState && isVideoActiveState(latestState.video, latestState.activeScene));
         if (isDoubleTapEvent(ev)) {
-          const videoActive = Boolean(
-            latestState &&
-              ((latestState.video && latestState.video.streaming) ||
-                (latestState.activeScene &&
-                  (latestState.activeScene.channel === "video" ||
-                    String(latestState.activeScene.source || "").startsWith("video:"))))
-          );
           if (videoActive && Date.now() - g2LastDoubleTapAt > 400) {
             g2LastDoubleTapAt = Date.now();
             const evSrc = normalizeG2EventSource(extractG2EventSource(ev)) || "glasses_r";
@@ -1006,13 +1149,18 @@
         }
 
         if (isLeftTempleTap(ev)) {
-          await toggleG2PauseFromLeftTemple();
+          await toggleG2PauseFromTemple("glasses_l", { videoActive });
+          return;
+        }
+        if (videoActive && isTempleTapEvent(ev)) {
+          const evSrc = normalizeG2EventSource(extractG2EventSource(ev)) || "glasses_r";
+          await toggleG2PauseFromTemple(evSrc, { videoActive: true });
           return;
         }
 
         // Always process hands-free G2 microphone PCM16 frames via VAD
         if (ev.audioEvent && ev.audioEvent.audioPcm) {
-          if (Date.now() - g2LastLeftTapAt < 400) return;
+          if (Date.now() - g2LastTempleTapAt < 320) return;
           const chunk = toUint8Array(ev.audioEvent.audioPcm);
           if (!chunk || !chunk.length || !g2MicRunning || g2SendingTurn) return;
           const rms = computeChunkRms(chunk);
@@ -1508,11 +1656,15 @@
 
   function renderVideoState(video) {
     const active = Boolean(video && video.streaming);
+    const isPaused = Boolean(active && video.paused);
     const isFull = Boolean(active && video.fullscreen);
     const label = (video && (video.title || video.sourceId)) || "Live stream";
     if (els.videoStreamPill) {
       if (!active) {
         els.videoStreamPill.textContent = "Idle";
+        els.videoStreamPill.classList.remove("is-live");
+      } else if (isPaused) {
+        els.videoStreamPill.textContent = `PAUSED · ${label}`;
         els.videoStreamPill.classList.remove("is-live");
       } else {
         const frames = Number(video.frameCount || 0);
@@ -1523,7 +1675,9 @@
     if (els.liveStreamBanner) {
       els.liveStreamBanner.classList.toggle("ec-hidden", !active);
       if (active && els.liveStreamBannerText) {
-        els.liveStreamBannerText.textContent = `${isFull ? "LIVE · FULL" : "LIVE"}: ${label} · Double-tap or Exit`;
+        els.liveStreamBannerText.textContent = isPaused
+          ? `PAUSED: ${label} · Tap temple to return · Double-tap to exit`
+          : `${isFull ? "LIVE · FULL" : "LIVE"}: ${label} · Tap temple to pause · Double-tap to exit`;
       }
     }
     if (els.liveStreamFullscreenBtn) {
@@ -1804,8 +1958,67 @@
     return payload;
   }
 
+  function applyVideoFrame(frame) {
+    if (!frame || g2ExitingApp || g2AppExited) return;
+    if (g2OptimisticPause && Date.now() < g2OptimisticPause.until && g2OptimisticPause.paused) return;
+    if (latestState && frame.video) {
+      latestState.video = { ...(latestState.video || {}), ...frame.video };
+    }
+    if (g2CachedCameraCompiled && Array.isArray(frame.tiles) && frame.tiles.length && Array.isArray(g2CachedCameraCompiled.imageUpdates)) {
+      for (const t of frame.tiles) {
+        if (!t || t.changed === false || !t.b64) continue;
+        const target = g2CachedCameraCompiled.imageUpdates.find((u) => u && u.containerID === t.containerID);
+        if (target) {
+          const decoded = b64ToByteArray(t.b64);
+          if (decoded && decoded.length) {
+            target.imageData = decoded;
+            target.key = t.key;
+          }
+        }
+      }
+    }
+    if (els.wgVisual && frame.previewDataUrl && !frame.pauseIndicator && !frame.screenOff) {
+      els.wgVisual.src = frame.previewDataUrl;
+      els.wgVisual.classList.remove("ec-hidden");
+    }
+    const now = Date.now();
+    if (els.videoStreamPill && frame.video && now - lastVideoStatusDomAt >= 500) {
+      lastVideoStatusDomAt = now;
+      const label = frame.video.title || frame.video.sourceId || "Live stream";
+      if (frame.video.paused) {
+        els.videoStreamPill.textContent = `PAUSED · ${label}`;
+        els.videoStreamPill.classList.remove("is-live");
+      } else {
+        const tag = frame.video.fullscreen ? "FULL" : "LIVE";
+        const fpsTxt = frame.video.fps ? ` · ${frame.video.fps} FPS` : "";
+        els.videoStreamPill.textContent = `${tag} · ${label} (${Number(frame.video.frameCount || 0)}f)${fpsTxt}`;
+        els.videoStreamPill.classList.add("is-live");
+      }
+    }
+    pushVideoFrameToGlasses(frame);
+  }
+
   function applyState(nextState) {
     latestState = nextState;
+    if (nextState && nextState.compiled) {
+      if (nextState.compiled.pauseIndicator) {
+        g2CachedPauseDotCompiled = nextState.compiled;
+      } else if (nextState.compiled.sceneType === "visual" && !nextState.compiled.screenOff) {
+        g2CachedCameraCompiled = nextState.compiled;
+      }
+    }
+    let skipGlassesPush = false;
+    if (g2OptimisticPause) {
+      const serverPaused = Boolean(
+        (nextState && nextState.video && nextState.video.streaming && nextState.video.paused) ||
+          (nextState && nextState.call && nextState.call.listeningPaused)
+      );
+      if (Date.now() >= g2OptimisticPause.until || serverPaused === g2OptimisticPause.paused) {
+        g2OptimisticPause = null;
+      } else {
+        skipGlassesPush = true;
+      }
+    }
     renderWaveguide(nextState);
     renderHistoryAndActivity(nextState);
     renderCallCard(nextState);
@@ -1813,7 +2026,7 @@
     if (nextState && nextState.rtmp) renderRtmpState(nextState.rtmp);
     if (nextState && nextState.shutter) renderShutterConfig(nextState.shutter);
     if (nextState && Array.isArray(nextState.captures)) renderCaptures(nextState.captures);
-    if (g2Bridge && !g2ExitingApp && !g2AppExited && nextState && nextState.compiled) {
+    if (!skipGlassesPush && g2Bridge && !g2ExitingApp && !g2AppExited && nextState && nextState.compiled) {
       pushToGlassesHardware(nextState.compiled);
     }
     if (Date.now() - lastPalaceRefresh > 12000) {
@@ -1825,7 +2038,12 @@
     if (sseSource) {
       try { sseSource.close(); } catch {}
     }
-    sseSource = new EventSource("./api/hud/stream");
+    sseSource = new EventSource("./api/hud/stream?fastVideo=1");
+    sseSource.addEventListener("video_frame", (ev) => {
+      try {
+        applyVideoFrame(JSON.parse(ev.data || "{}"));
+      } catch {}
+    });
     sseSource.onopen = () => {
       els.ssePill.textContent = "SSE Live";
       els.ssePill.classList.add("ok");

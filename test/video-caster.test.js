@@ -1053,4 +1053,322 @@ describe("even-caster generic live video stream caster", () => {
       await new Promise((r) => mockFrigate.close(r));
     }
   });
+
+  it("toggles paused listening and parks/restores camera feed on either temple tap (normal, fullscreen, snap, parked double-tap)", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "even-caster-cam-tap-"));
+    const jpeg = makeSampleJpeg("30,190,120", 320, 180);
+    const mockFrigate = http.createServer((req, res) => {
+      if (req.url === "/api/stats") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ cameras: { porch_cam: { camera_fps: 5.0 } } }));
+        return;
+      }
+      if (req.url.includes("/latest.jpg")) {
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": String(jpeg.length) });
+        res.end(jpeg);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((r) => mockFrigate.listen(0, "127.0.0.1", r));
+    const frigateUrl = `http://127.0.0.1:${mockFrigate.address().port}`;
+    const app = createEvenCasterApp({
+      port: 0,
+      disableMqtt: true,
+      disablePollers: true,
+      disableCallBridge: true,
+      dataDir: tmpDir,
+      frigateUrl,
+      homeHubUrl: "http://127.0.0.1:1",
+      droneCasterUrl: "",
+    });
+    const info = await app.start();
+    const base = `http://127.0.0.1:${info.port}${info.basePath}`;
+    const postJson = (p, body) =>
+      fetch(`${base}${p}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      }).then((r) => r.json());
+
+    try {
+      // Ensure voice-only mode (touch disabled)
+      await postJson("/api/hud/touch", { enabled: false });
+
+      // 1. Start live stream -> right-temple tap parks camera & pauses listening into pause_dot
+      const startRes = await postJson("/api/video/start", { sourceId: "frigate:porch_cam", intervalMs: 250 });
+      assert.equal(startRes.ok, true);
+      assert.equal(startRes.video.streaming, true);
+      assert.equal(startRes.video.paused, false);
+
+      const tapPause = await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_r", fromGlasses: true });
+      assert.equal(tapPause.ok, true);
+      assert.equal(tapPause.action, "toggle_pause");
+      assert.equal(tapPause.paused, true);
+      assert.equal(tapPause.cameraPaused, true);
+      assert.equal(tapPause.videoActive, true);
+
+      const stParked = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stParked.video.streaming, true);
+      assert.equal(stParked.video.paused, true);
+      assert.equal(stParked.call.listeningPaused, true);
+      assert.equal(stParked.compiled.pauseIndicator, true);
+      assert.equal(stParked.compiled.visual && stParked.compiled.visual.kind, "pause_dot");
+
+      const parkedFrameCount = stParked.video.frameCount;
+      await new Promise((r) => setTimeout(r, 380));
+      const stStillParked = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stStillParked.video.frameCount, parkedFrameCount, "Frame polling must stay paused while camera is parked");
+      assert.equal(stStillParked.compiled.pauseIndicator, true);
+
+      // 2. Tap right temple again -> restores camera feed & resumes listening immediately
+      const tapResume = await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_r", fromGlasses: true });
+      assert.equal(tapResume.ok, true);
+      assert.equal(tapResume.action, "toggle_pause");
+      assert.equal(tapResume.paused, false);
+      assert.equal(tapResume.cameraPaused, false);
+
+      const stResumed = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stResumed.video.streaming, true);
+      assert.equal(stResumed.video.paused, false);
+      assert.equal(stResumed.call.listeningPaused, false);
+      assert.equal(stResumed.compiled.pauseIndicator, false);
+      assert.equal(stResumed.activeScene.type, "visual");
+
+      await new Promise((r) => setTimeout(r, 420));
+      const stAfterFrames = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.ok(stAfterFrames.video.frameCount > parkedFrameCount, "Live frames must resume after unpausing");
+
+      // 3. Fullscreen 2x2 mode -> left-temple tap parks -> left-temple tap restores 4-tile fullscreen
+      await postJson("/api/video/fullscreen", { fullscreen: true });
+      let stFull = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stFull.compiled.fullscreen, true);
+      assert.equal(stFull.compiled.sdkContainer.imageObject.length, 4);
+
+      const fsPause = await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_l", fromGlasses: true });
+      assert.equal(fsPause.paused, true);
+      const stFsParked = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stFsParked.compiled.pauseIndicator, true);
+      assert.equal(stFsParked.compiled.visual.kind, "pause_dot");
+
+      const fsResume = await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_l", fromGlasses: true });
+      assert.equal(fsResume.paused, false);
+      stFull = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stFull.compiled.pauseIndicator, false);
+      assert.equal(stFull.compiled.fullscreen, true);
+      assert.equal(stFull.compiled.sdkContainer.imageObject.length, 4);
+
+      // 4. Double-tap while parked exits camera mode cleanly
+      await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_r", fromGlasses: true });
+      const stBeforeDbl = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stBeforeDbl.video.paused, true);
+      const dblExit = await postJson("/api/hud/input", { kind: "double_tap", eventSource: "glasses_r", fromGlasses: true });
+      assert.equal(dblExit.ok, true);
+      assert.equal(dblExit.stoppedVideo, true);
+      const stAfterDbl = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stAfterDbl.video.streaming, false);
+      assert.equal(stAfterDbl.video.paused, false);
+
+      // 5. One-shot /api/video/snap toggles cleanly between pause_dot and snapped visual
+      await postJson("/api/call/listening", { paused: false });
+      const snapRes = await postJson("/api/video/snap", { sourceId: "frigate:porch_cam" });
+      assert.equal(snapRes.ok, true);
+      const snapPause = await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_r", fromGlasses: true });
+      assert.equal(snapPause.paused, true);
+      assert.equal((await fetch(`${base}/api/state`).then((r) => r.json())).compiled.pauseIndicator, true);
+      const snapResume = await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_r", fromGlasses: true });
+      assert.equal(snapResume.paused, false);
+      const stSnapBack = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stSnapBack.compiled.pauseIndicator, false);
+      assert.equal(stSnapBack.activeScene.type, "visual");
+
+      // 6. Starting a camera while Polly is already paused displays it immediately, tap tucks it, next tap restores
+      await postJson("/api/call/listening", { paused: true });
+      await postJson("/api/video/start", { sourceId: "frigate:porch_cam" });
+      const stStartWhilePaused = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stStartWhilePaused.video.streaming, true);
+      assert.equal(stStartWhilePaused.video.paused, false);
+      assert.equal(stStartWhilePaused.compiled.pauseIndicator, false);
+      assert.equal(stStartWhilePaused.activeScene.type, "visual");
+
+      const tuckAgain = await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_r", fromGlasses: true });
+      assert.equal(tuckAgain.paused, true);
+      assert.equal((await fetch(`${base}/api/state`).then((r) => r.json())).compiled.pauseIndicator, true);
+
+      const bringBack = await postJson("/api/hud/input", { kind: "tap", eventSource: "glasses_r", fromGlasses: true });
+      assert.equal(bringBack.paused, false);
+      const stBroughtBack = await fetch(`${base}/api/state`).then((r) => r.json());
+      assert.equal(stBroughtBack.compiled.pauseIndicator, false);
+      assert.equal(stBroughtBack.activeScene.type, "visual");
+      await postJson("/api/video/stop", {});
+
+      // 7. Client bundles wire isTempleTapEvent for active video scenes
+      const ehJs = fs.readFileSync(path.join(__dirname, "..", "evenhub", "dist", "app.js"), "utf8");
+      const pubJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+      for (const src of [ehJs, pubJs]) {
+        assert.ok(src.includes("isTempleTapEvent"), "Expected isTempleTapEvent helper");
+        assert.ok(src.includes("videoActive && isTempleTapEvent"), "Expected videoActive temple tap handler");
+      }
+    } finally {
+      await app.stop();
+      mockFrigate.closeAllConnections?.();
+      await new Promise((r) => mockFrigate.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("diffs unchanged tiles, streams lean video_frame SSE, keeps state.json compact, and honors explicit optimistic pause", async () => {
+    // 1. Python encoder tile diffing (identical frame -> all false; modified quadrant -> only changed tile true)
+    const encoderScript = path.join(__dirname, "..", "lib", "g2-frame-encoder.py");
+    const makeAnchoredFrame = (withPatch) => {
+      const py = [
+        "import io, sys",
+        "from PIL import Image, ImageDraw",
+        'im = Image.new("RGB", (400, 200), (20, 180, 100))',
+        "d = ImageDraw.Draw(im)",
+        "d.rectangle([10, 10, 390, 190], fill=(240, 240, 240))",
+        // Full-range anchors (>2% area) so autocontrast cutoff=2 stays stable across frames
+        "d.rectangle([0, 0, 50, 50], fill=(0, 0, 0))",
+        "d.rectangle([350, 150, 399, 199], fill=(255, 255, 255))",
+        withPatch ? "d.rectangle([60, 20, 160, 90], fill=(0, 0, 0))" : "pass",
+        "buf = io.BytesIO()",
+        'im.save(buf, format="JPEG", quality=85)',
+        "sys.stdout.buffer.write(buf.getvalue())",
+      ].join("\n");
+      const out = spawnSync("python3", ["-c", py], { encoding: null });
+      assert.equal(out.status, 0);
+      return out.stdout;
+    };
+    const frameA = makeAnchoredFrame(false);
+    const frameB = makeAnchoredFrame(true);
+
+    const req1 = JSON.stringify({ b64: frameA.toString("base64"), tiles: { cols: 2, rows: 2 }, streamKey: "diff-cam", diffThreshold: 0.012, forceAll: true });
+    const req2 = JSON.stringify({ b64: frameA.toString("base64"), tiles: { cols: 2, rows: 2 }, streamKey: "diff-cam", diffThreshold: 0.012 });
+    const req3 = JSON.stringify({ b64: frameB.toString("base64"), tiles: { cols: 2, rows: 2 }, streamKey: "diff-cam", diffThreshold: 0.012 });
+    const encRes = spawnSync("python3", [encoderScript, "--loop"], { input: [req1, req2, req3].join("\n") + "\n", encoding: "utf8" });
+    assert.equal(encRes.status, 0, encRes.stderr);
+    const lines = encRes.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines.length, 3);
+    assert.deepEqual(lines[0].changed, [true, true, true, true]);
+    assert.deepEqual(lines[1].changed, [false, false, false, false]);
+    assert.equal(lines[2].changed[0], true, "Top-left quadrant changed");
+    assert.equal(lines[2].changed[3], false, "Bottom-right quadrant unchanged");
+
+    // 2. Lean video_frame SSE + compact state.json + explicit paused override
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "even-caster-fast-video-"));
+    const mockFrigate = http.createServer((req, res) => {
+      if (req.url === "/api/stats") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ cameras: { porch_cam: { camera_fps: 5.0 } } }));
+      }
+      if (req.url.includes("latest.jpg")) {
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": String(frameA.length) });
+        return res.end(frameA);
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((r) => mockFrigate.listen(0, "127.0.0.1", r));
+    const frigateUrl = `http://127.0.0.1:${mockFrigate.address().port}`;
+    const app = createEvenCasterApp({
+      port: 0,
+      disableMqtt: true,
+      disablePollers: true,
+      disableCallBridge: true,
+      dataDir: tmpDir,
+      frigateUrl,
+      homeHubUrl: "http://127.0.0.1:1",
+      droneCasterUrl: "",
+    });
+    const info = await app.start();
+    const base = `http://127.0.0.1:${info.port}${info.basePath}`;
+    const ac = new AbortController();
+    const videoFrameEvents = [];
+
+    const sseTask = (async () => {
+      const res = await fetch(`${base}/api/hud/stream?fastVideo=1`, { signal: ac.signal });
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let sep;
+          while ((sep = buf.indexOf("\n\n")) !== -1) {
+            const blk = buf.slice(0, sep);
+            buf = buf.slice(sep + 2);
+            let ev = "message";
+            let data = "";
+            for (const ln of blk.split(/\r?\n/)) {
+              if (ln.startsWith("event:")) ev = ln.slice(6).trim();
+              else if (ln.startsWith("data:")) data += ln.slice(5).trim();
+            }
+            if (ev === "video_frame" && data) {
+              videoFrameEvents.push({ rawBytes: data.length, parsed: JSON.parse(data) });
+            }
+          }
+        }
+      } catch (err) {
+        if (!err || err.name !== "AbortError") throw err;
+      }
+    })();
+
+    try {
+      await new Promise((r) => setTimeout(r, 80));
+      const post = (p, body) =>
+        fetch(`${base}${p}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body || {}),
+        }).then((r) => r.json());
+
+      await post("/api/video/start", { sourceId: "frigate:porch_cam", fullscreen: true, intervalMs: 180 });
+      await new Promise((r) => setTimeout(r, 550));
+      assert.ok(videoFrameEvents.length >= 1, `Expected lean video_frame SSE events, got ${videoFrameEvents.length}`);
+      for (const vf of videoFrameEvents) {
+        assert.ok(vf.rawBytes < 24000, `Expected compact video_frame (<24KB), got ${vf.rawBytes}B`);
+        assert.equal(vf.parsed.history, undefined);
+        assert.equal(vf.parsed.call, undefined);
+        assert.ok(Array.isArray(vf.parsed.tiles) && vf.parsed.tiles.length === 4);
+      }
+      // Identical frames must mark unchanged tiles changed=false with null b64
+      assert.ok(videoFrameEvents[0].parsed.tiles.every((t) => t.changed === false && t.b64 === null));
+
+      // state.json must stay compact (no raw imageData/imageTiles persisted)
+      const stateJsonPath = path.join(tmpDir, "state.json");
+      if (fs.existsSync(stateJsonPath)) {
+        const stSize = fs.statSync(stateJsonPath).size;
+        assert.ok(stSize < 25000, `Expected compact state.json (<25KB), got ${stSize}B`);
+      }
+
+      // Explicit optimistic paused=true/false honored idempotently
+      const p1 = await post("/api/hud/input", { kind: "tap", eventSource: "glasses_r", paused: true, fromGlasses: true });
+      assert.equal(p1.paused, true);
+      const p2 = await post("/api/hud/input", { kind: "tap", eventSource: "glasses_r", paused: true, fromGlasses: true });
+      assert.equal(p2.paused, true, "Explicit paused=true must not invert on repeated call");
+      const r1 = await post("/api/hud/input", { kind: "tap", eventSource: "glasses_r", paused: false, fromGlasses: true });
+      assert.equal(r1.paused, false);
+      await post("/api/video/stop", {});
+
+      // Both client bundles wire fastVideo=1, video_frame, lastTileKeys, and optimisticPause
+      const ehJs = fs.readFileSync(path.join(__dirname, "..", "evenhub", "dist", "app.js"), "utf8");
+      const pubJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+      for (const src of [ehJs, pubJs]) {
+        assert.ok(src.includes("fastVideo=1"));
+        assert.ok(src.includes("video_frame"));
+        assert.ok(src.includes("lastTileKeys") || src.includes("g2LastTileKeys"));
+        assert.ok(src.includes("optimisticPause") || src.includes("g2OptimisticPause"));
+      }
+    } finally {
+      ac.abort();
+      await sseTask.catch(() => {});
+      await app.stop();
+      mockFrigate.closeAllConnections?.();
+      await new Promise((r) => mockFrigate.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

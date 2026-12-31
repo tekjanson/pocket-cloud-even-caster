@@ -6,7 +6,11 @@ import io
 import json
 import os
 import sys
-from PIL import Image, ImageDraw, ImageEnhance, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageOps
+
+# Precomputed 4-level grayscale lookup table (0, 85, 170, 255) for fast G2 quantization.
+LUT_4 = [0 if i < 64 else (85 if i < 128 else (170 if i < 192 else 255)) for i in range(256)]
+_MAX_TILE_CACHE = 4
 
 
 def orient_frame(im: Image.Image, rotate_mode: str = "0") -> Image.Image:
@@ -37,16 +41,18 @@ def _prepare_quantized_image(
         gray = oriented.convert("L")
         gray = ImageOps.autocontrast(gray, cutoff=2)
         gray = ImageEnhance.Contrast(gray).enhance(contrast_val)
-        fitted = ImageOps.fit(gray, (target_width, target_height), method=Image.Resampling.LANCZOS)
+        fitted = ImageOps.fit(gray, (target_width, target_height), method=Image.Resampling.BILINEAR)
 
-        pal = Image.new("P", (1, 1))
-        palette_data = []
-        for lvl in (0, 85, 170, 255):
-            palette_data.extend([lvl, lvl, lvl])
-        palette_data.extend([0, 0, 0] * (256 - 4))
-        pal.putpalette(palette_data)
-        dither_flag = Image.Dither.FLOYDSTEINBERG if dmode == "fs" else Image.Dither.NONE
-        quantized = fitted.convert("RGB").quantize(palette=pal, dither=dither_flag).convert("L")
+        if dmode == "fs":
+            pal = Image.new("P", (1, 1))
+            palette_data = []
+            for lvl in (0, 85, 170, 255):
+                palette_data.extend([lvl, lvl, lvl])
+            palette_data.extend([0, 0, 0] * (256 - 4))
+            pal.putpalette(palette_data)
+            quantized = fitted.convert("RGB").quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG).convert("L")
+        else:
+            quantized = fitted.point(LUT_4)
 
         if reticle:
             draw = ImageDraw.Draw(quantized)
@@ -82,7 +88,7 @@ def convert_image_to_g2_png(
     h = max(64, min(180, int(height or 100)))
     quantized = _prepare_quantized_image(img_bytes, w, h, rotate_mode, reticle, dither_mode, contrast)
     out = io.BytesIO()
-    quantized.save(out, format="PNG", optimize=True)
+    quantized.save(out, format="PNG", compress_level=6)
     return out.getvalue()
 
 
@@ -96,26 +102,60 @@ def convert_image_to_g2_tiles(
     reticle: bool = False,
     dither_mode: str = "none",
     contrast: float = 1.35,
+    prev_crops=None,
+    prev_pngs=None,
+    diff_threshold: float = 0.0,
+    include_preview: bool = True,
 ):
     c = max(1, min(2, int(cols or 2)))
     r = max(1, min(2, int(rows or 2)))
     tw = max(64, min(200, int(tile_width or 200)))
     th = max(64, min(100, int(tile_height or 100)))
     composite = _prepare_quantized_image(img_bytes, c * tw, r * th, rotate_mode, reticle, dither_mode, contrast)
-    prev_out = io.BytesIO()
-    composite.save(prev_out, format="PNG", optimize=True)
+    preview_bytes = b""
+    if include_preview:
+        prev_out = io.BytesIO()
+        composite.save(prev_out, format="PNG", compress_level=1)
+        preview_bytes = prev_out.getvalue()
+
+    total_px = float(tw * th)
+    thresh = max(0.0, min(1.0, float(diff_threshold or 0.0)))
     tiles = []
+    changed_flags = []
+    next_crops = []
+    idx = 0
     for row in range(r):
         for col in range(c):
             crop = composite.crop((col * tw, row * th, (col + 1) * tw, (row + 1) * th))
-            t_out = io.BytesIO()
-            crop.save(t_out, format="PNG", optimize=True)
-            tiles.append(t_out.getvalue())
-    return tiles, prev_out.getvalue()
+            reused = False
+            if (
+                thresh > 0.0
+                and prev_crops is not None
+                and prev_pngs is not None
+                and idx < len(prev_crops)
+                and idx < len(prev_pngs)
+                and prev_crops[idx].size == crop.size
+            ):
+                hist = ImageChops.difference(crop, prev_crops[idx]).histogram()
+                changed_ratio = 1.0 - (hist[0] / total_px)
+                if changed_ratio < thresh:
+                    tiles.append(prev_pngs[idx])
+                    changed_flags.append(False)
+                    next_crops.append(prev_crops[idx])
+                    reused = True
+            if not reused:
+                t_out = io.BytesIO()
+                crop.save(t_out, format="PNG", compress_level=6)
+                tiles.append(t_out.getvalue())
+                changed_flags.append(True)
+                next_crops.append(crop)
+            idx += 1
+    return tiles, preview_bytes, changed_flags, next_crops
 
 
 def main() -> int:
     if "--loop" in sys.argv:
+        tile_cache = {}
         for line in sys.stdin:
             s = line.strip()
             if not s:
@@ -128,7 +168,14 @@ def main() -> int:
                     if tile_cfg:
                         cols = tile_cfg.get("cols", 2) if isinstance(tile_cfg, dict) else 2
                         rows = tile_cfg.get("rows", 2) if isinstance(tile_cfg, dict) else 2
-                        tiles, preview = convert_image_to_g2_tiles(
+                        stream_key = req.get("streamKey")
+                        force_all = bool(req.get("forceAll", False))
+                        diff_threshold = float(req.get("diffThreshold", 0.0) or 0.0)
+                        include_preview = bool(req.get("includePreview", True))
+                        cached = None
+                        if stream_key and not force_all and diff_threshold > 0.0:
+                            cached = tile_cache.get(stream_key)
+                        tiles, preview, changed_flags, next_crops = convert_image_to_g2_tiles(
                             raw,
                             cols=cols,
                             rows=rows,
@@ -138,10 +185,20 @@ def main() -> int:
                             reticle=bool(req.get("reticle", False)),
                             dither_mode=req.get("dither", "none"),
                             contrast=req.get("contrast", 1.35),
+                            prev_crops=cached["crops"] if cached else None,
+                            prev_pngs=cached["pngs"] if cached else None,
+                            diff_threshold=0.0 if force_all else diff_threshold,
+                            include_preview=include_preview,
                         )
+                        if stream_key:
+                            if stream_key not in tile_cache and len(tile_cache) >= _MAX_TILE_CACHE:
+                                oldest_key = next(iter(tile_cache))
+                                tile_cache.pop(oldest_key, None)
+                            tile_cache[stream_key] = {"crops": next_crops, "pngs": tiles}
                         resp = {
                             "tiles": [base64.b64encode(t).decode("ascii") for t in tiles],
-                            "preview": base64.b64encode(preview).decode("ascii"),
+                            "preview": base64.b64encode(preview).decode("ascii") if preview else "",
+                            "changed": changed_flags,
                         }
                         sys.stdout.write(json.dumps(resp) + "\n")
                         sys.stdout.flush()

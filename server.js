@@ -81,7 +81,7 @@ function createEvenCasterApp(opts = {}) {
   const defaultAgyModel = opts.defaultModel || process.env.HUD_AGY_MODEL || "gemini-helium-medium";
   const defaultEvenAiModel = opts.evenAiModel || process.env.EVEN_AI_MODEL || defaultAgyModel;
 
-  const sseClients = new Set();
+  const sseClients = new Map();
 
   let pocketCallBridge = null;
   let workflowEngine = null;
@@ -89,6 +89,7 @@ function createEvenCasterApp(opts = {}) {
   let rtmpIngest = null;
   let captureStore = null;
   let shutterConfig = null;
+  let lastSyncedCallPaused = false;
 
   function withLiveContext(snapshot = store.getSnapshot()) {
     return {
@@ -117,15 +118,56 @@ function createEvenCasterApp(opts = {}) {
 
   function broadcastState(reason, snapshot) {
     if (!sseClients.size) return;
-    const payload = JSON.stringify({ reason, state: buildPublicState(snapshot) });
-    const frame = `event: state\ndata: ${payload}\n\n`;
-    for (const client of Array.from(sseClients)) {
+    const isVideoFrame = reason === "video_frame";
+    let fastFrame = null;
+    let fullFrame = null;
+
+    for (const [client, meta] of Array.from(sseClients.entries())) {
       if (client.writableEnded || client.destroyed) {
         sseClients.delete(client);
         continue;
       }
       try {
-        client.write(frame);
+        if (isVideoFrame && meta && meta.fastVideo) {
+          if (fastFrame === null) {
+            const compiled = compileCurrentSnapshot(snapshot);
+            const vid = videoCaster ? videoCaster.getPublicState() : null;
+            const tiles = (compiled.imageUpdates || []).map((u) => ({
+              containerID: u.containerID,
+              containerName: u.containerName,
+              key: u.key,
+              changed: u.changed !== false,
+              b64: u.changed === false ? null : Buffer.from(u.imageData || []).toString("base64"),
+            }));
+            fastFrame = `event: video_frame\ndata: ${JSON.stringify({
+              sceneId: compiled.sceneId,
+              sceneType: compiled.sceneType,
+              fullscreen: Boolean(compiled.fullscreen),
+              pauseIndicator: Boolean(compiled.pauseIndicator),
+              screenOff: Boolean(compiled.screenOff),
+              previewDataUrl: (compiled.visual && compiled.visual.dataUrl) || "",
+              tiles,
+              video: vid
+                ? {
+                    streaming: vid.streaming,
+                    paused: vid.paused,
+                    fullscreen: vid.fullscreen,
+                    sourceId: vid.sourceId,
+                    title: vid.title,
+                    fps: vid.fps,
+                    frameCount: vid.frameCount,
+                  }
+                : null,
+            })}\n\n`;
+          }
+          client.write(fastFrame);
+        } else {
+          if (fullFrame === null) {
+            const payload = JSON.stringify({ reason, state: buildPublicState(snapshot) });
+            fullFrame = `event: state\ndata: ${payload}\n\n`;
+          }
+          client.write(fullFrame);
+        }
       } catch {
         sseClients.delete(client);
       }
@@ -135,7 +177,7 @@ function createEvenCasterApp(opts = {}) {
   function broadcastCustomSse(eventName, data) {
     if (!sseClients.size) return;
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(data || {})}\n\n`;
-    for (const client of Array.from(sseClients)) {
+    for (const client of Array.from(sseClients.keys())) {
       if (client.writableEnded || client.destroyed) {
         sseClients.delete(client);
         continue;
@@ -435,7 +477,21 @@ function createEvenCasterApp(opts = {}) {
       shouldRenderToHud: () =>
         !(videoCaster && videoCaster.getPublicState().streaming) &&
         (!workflowEngine || workflowEngine.getActiveWorkflowId() === "call"),
-      onCallChange: (reason) => broadcastState(reason, store.getSnapshot()),
+      onCallChange: (reason, callState) => {
+        if (callState && typeof callState.listeningPaused === "boolean") {
+          const nextPaused = Boolean(callState.listeningPaused);
+          if (nextPaused !== lastSyncedCallPaused) {
+            lastSyncedCallPaused = nextPaused;
+            if (videoCaster && typeof videoCaster.setPaused === "function" && videoCaster.getPublicState().streaming) {
+              const curVidPaused = Boolean(videoCaster.getPublicState().paused);
+              if (curVidPaused !== nextPaused) {
+                videoCaster.setPaused(nextPaused);
+              }
+            }
+          }
+        }
+        broadcastState(reason, store.getSnapshot());
+      },
       onCustomEvent: (evName, payload) => {
         if (evName === "open_menu") {
           store.pushScene(actionRunner.buildQuickMenuScene());
@@ -717,7 +773,7 @@ function createEvenCasterApp(opts = {}) {
   });
 
   const ssePingInterval = setInterval(() => {
-    for (const client of Array.from(sseClients)) {
+    for (const client of Array.from(sseClients.keys())) {
       if (client.writableEnded || client.destroyed) {
         sseClients.delete(client);
         continue;
@@ -813,7 +869,7 @@ function createEvenCasterApp(opts = {}) {
           "X-Accel-Buffering": "no",
           "X-Content-Type-Options": "nosniff",
         });
-        sseClients.add(res);
+        sseClients.set(res, { fastVideo: urlObj.searchParams.get("fastVideo") === "1" });
         // Glasses app (re)opened or reconnected: never greet the wearer with a faded, blank HUD.
         if (urlObj.searchParams.get("wake") === "1" && typeof store.wakeFromIdle === "function") {
           store.wakeFromIdle("stream_connect");
@@ -1506,6 +1562,13 @@ function createEvenCasterApp(opts = {}) {
         return appKit.sendJson(res, 200, out, { req });
       }
 
+      if (p === "/api/video/pause" && method === "POST") {
+        const body = await appKit.readJsonBody(req).catch(() => ({}));
+        const next = body && body.toggle ? "toggle" : body && body.paused !== undefined ? Boolean(body.paused) : "toggle";
+        const out = videoCaster.setPaused(next);
+        return appKit.sendJson(res, 200, out, { req });
+      }
+
       if (p === "/api/video/snap" && method === "POST") {
         const body = await appKit.readJsonBody(req).catch(() => ({}));
         const out = await videoCaster.snapStream(body || {});
@@ -1970,7 +2033,7 @@ function createEvenCasterApp(opts = {}) {
     if (videoCaster) videoCaster.stop();
     agyComms.stopPolling();
     pocketCallBridge.stop();
-    for (const client of Array.from(sseClients)) {
+    for (const client of Array.from(sseClients.keys())) {
       try { client.end(); } catch {}
     }
     sseClients.clear();

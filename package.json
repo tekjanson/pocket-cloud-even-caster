@@ -1,6 +1,6 @@
 {
   "name": "even-caster",
-  "version": "1.0.33",
+  "version": "1.0.35",
   "private": false,
   "description": "Even Realities G2 Generative AGY HUD & Public Internet Studio for Pocket Cloud",
   "main": "server.js",

@@ -1,7 +1,7 @@
 {
   "name": "even-caster",
   "displayName": "Even Caster",
-  "version": "1.0.33",
+  "version": "1.0.35",
   "description": "Even Realities G2 Generative AGY HUD & Public Internet Studio for Pocket Cloud",
   "port": 4100,
   "basePath": "/even-caster",

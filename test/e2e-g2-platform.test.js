@@ -524,6 +524,135 @@ describe("Full-stack E2E: Pocket Call <-> Even Caster G2 <-> KG Co-Pilot", { ski
 
     await collector.close();
   });
+
+  it("toggles paused listening and camera feed together on temple tap and voice pause/listen", async () => {
+    const collector = startSseCollector(`${ecUrl}/api/hud/stream`);
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Push a valid camera visual frame via /api/video/frame + stub startStream source using local mock Frigate
+    const { spawnSync } = require("node:child_process");
+    const py = [
+      "import io, sys",
+      "from PIL import Image",
+      'im = Image.new("RGB", (160, 90), (20, 180, 100))',
+      "buf = io.BytesIO()",
+      'im.save(buf, format="JPEG", quality=85)',
+      "sys.stdout.buffer.write(buf.getvalue())",
+    ].join("\n");
+    const sampleJpg = spawnSync("python3", ["-c", py], { encoding: null }).stdout;
+    const mockFrigate = http.createServer((req, res) => {
+      if (req.url === "/api/stats") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ cameras: { porch_cam: { camera_fps: 5 } } }));
+      }
+      if (req.url.includes("latest.jpg")) {
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": String(sampleJpg.length) });
+        return res.end(sampleJpg);
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((r) => mockFrigate.listen(0, "127.0.0.1", r));
+    const camUrl = `http://127.0.0.1:${mockFrigate.address().port}/api/porch_cam/latest.jpg`;
+
+    try {
+      await fetch(`${ecUrl}/api/call/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Camera Temple Tap E2E" }),
+      });
+
+      const started = await fetch(`${ecUrl}/api/video/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: camUrl, title: "Porch Cam", streamType: "snapshot", intervalMs: 300 }),
+      }).then((r) => r.json());
+      assert.strictEqual(started.ok, true);
+
+      // Right-temple tap pauses Polly on Pocket Call & parks camera into pause_dot
+      const tapPause = await fetch(`${ecUrl}/api/hud/input`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "tap", eventSource: "glasses_r", fromGlasses: true }),
+      }).then((r) => r.json());
+      assert.strictEqual(tapPause.ok, true);
+      assert.strictEqual(tapPause.action, "toggle_pause");
+      assert.strictEqual(tapPause.paused, true);
+      assert.strictEqual(tapPause.cameraPaused, true);
+
+      await new Promise((r) => setTimeout(r, 100));
+      const pcPaused = await fetch(`${pcUrl}/api/state`).then((r) => r.json());
+      assert.strictEqual(pcPaused.callState.listeningPaused, true);
+      const ecPaused = await fetch(`${ecUrl}/api/state`).then((r) => r.json());
+      assert.strictEqual(ecPaused.video.paused, true);
+      assert.strictEqual(ecPaused.compiled.pauseIndicator, true);
+
+      // Audio turn while parked/paused is dropped
+      nextWhisperText = "Should drop while camera paused";
+      const dropped = await fetch(`${ecUrl}/api/voice/audio?rate=16000`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: Buffer.alloc(6400, 1),
+      }).then((r) => r.json());
+      assert.strictEqual(dropped.dropped, true);
+      assert.strictEqual(dropped.reason, "listening_paused");
+
+      // Next temple tap resumes Polly & snaps camera feed right back up
+      const tapResume = await fetch(`${ecUrl}/api/hud/input`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "tap", eventSource: "glasses_r", fromGlasses: true }),
+      }).then((r) => r.json());
+      assert.strictEqual(tapResume.ok, true);
+      assert.strictEqual(tapResume.paused, false);
+      assert.strictEqual(tapResume.cameraPaused, false);
+
+      await new Promise((r) => setTimeout(r, 120));
+      const pcResumed = await fetch(`${pcUrl}/api/state`).then((r) => r.json());
+      assert.strictEqual(pcResumed.callState.listeningPaused, false);
+      const ecResumed = await fetch(`${ecUrl}/api/state`).then((r) => r.json());
+      assert.strictEqual(ecResumed.video.paused, false);
+      assert.strictEqual(ecResumed.compiled.pauseIndicator, false);
+      assert.strictEqual(ecResumed.activeScene.type, "visual");
+
+      // Voice "Polly, pause" parks the active camera and "Polly, listen" snaps it back up
+      await fetch(`${ecUrl}/api/voice/text`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Polly, pause" }),
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const ecVoicePaused = await fetch(`${ecUrl}/api/state`).then((r) => r.json());
+      assert.strictEqual(ecVoicePaused.call.listeningPaused, true);
+      assert.strictEqual(ecVoicePaused.video.paused, true);
+      assert.strictEqual(ecVoicePaused.compiled.pauseIndicator, true);
+
+      await fetch(`${ecUrl}/api/voice/text`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Polly, listen" }),
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const ecVoiceResumed = await fetch(`${ecUrl}/api/state`).then((r) => r.json());
+      assert.strictEqual(ecVoiceResumed.call.listeningPaused, false);
+      assert.strictEqual(ecVoiceResumed.video.paused, false);
+      assert.strictEqual(ecVoiceResumed.compiled.pauseIndicator, false);
+      assert.strictEqual(ecVoiceResumed.activeScene.type, "visual");
+
+      assert.ok(
+        collector.stateFrames.some(
+          (f) => f.state.video && f.state.video.paused === true && f.state.compiled && f.state.compiled.pauseIndicator === true
+        ),
+        "Expected SSE frame showing parked camera pause_dot"
+      );
+
+      await fetch(`${ecUrl}/api/video/stop`, { method: "POST", body: "{}" });
+    } finally {
+      await collector.close();
+      mockFrigate.closeAllConnections?.();
+      await new Promise((r) => mockFrigate.close(r));
+    }
+  });
 });
 
 describe("G2 HUD wake on glasses (re)connect", () => {
